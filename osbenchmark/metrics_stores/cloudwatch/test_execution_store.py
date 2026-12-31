@@ -153,6 +153,8 @@ class CloudWatchTestExecutionStore(TestExecutionStore):
             f'fields @message, @timestamp\n'
             f'| filter environment = "{env_filter}"\n'
             f'| sort @timestamp desc\n'
+            # a test execution is stored when it starts and again with its results, keep only the latest one
+            f'| dedup `test-execution-id`\n'
             f'| limit {self._max_results()}'
         )
         rows = insights.run_query(
@@ -175,6 +177,7 @@ class CloudWatchTestExecutionStore(TestExecutionStore):
             query = (
                 f'fields @message\n'
                 f'| filter `test-execution-id` = "{safe_id}"\n'
+                f'| sort @timestamp desc\n'
                 f'| limit 1'
             )
             rows = insights.run_query(

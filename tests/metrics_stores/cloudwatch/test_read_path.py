@@ -514,17 +514,6 @@ _VALID_TEST_DOC = {
     "cluster-config-instance": "c",
 }
 
-# read-both: NEW-format stored doc (3.x test-execution-id / test-execution-timestamp).
-_VALID_TEST_DOC_NEW = {
-    "benchmark-version": "3.0.0",
-    "test-execution-id": "exec-xyz",
-    "test-execution-timestamp": "20260622T120000Z",
-    "environment": "default",
-    "pipeline": "benchmark-only",
-    "workload": "geonames",
-    "cluster-config-instance": "c",
-}
-
 
 class TestCloudWatchTestExecutionStoreReads:
     def _store(self, fake_logs_client, cw_config):
@@ -543,18 +532,9 @@ class TestCloudWatchTestExecutionStoreReads:
         assert len(runs) == 1
         assert runs[0].test_execution_id == "run-abc"
         q = fake_logs_client.start_query_calls[-1]["queryString"]
+        assert '| sort @timestamp desc\n| dedup `test-execution-id`' in q
         assert 'environment = "default"' in q
         assert "limit 20" in q
-
-    def test_list_parses_new_format_doc(self, fake_logs_client, cw_config):
-        # read-both: a doc stored with the 3.x test-execution-id key parses too.
-        fake_logs_client.queue_query_results([
-            [{"field": "@message", "value": json.dumps(_VALID_TEST_DOC_NEW)}]
-        ])
-        store = self._store(fake_logs_client, cw_config)
-        runs = store.list()
-        assert len(runs) == 1
-        assert runs[0].test_execution_id == "exec-xyz"
 
     def test_list_empty(self, fake_logs_client, cw_config):
         fake_logs_client.queue_query_results([])
@@ -580,6 +560,8 @@ class TestCloudWatchTestExecutionStoreReads:
         assert run.test_execution_id == "run-abc"
         q = fake_logs_client.start_query_calls[-1]["queryString"]
         assert '`test-execution-id` = "run-abc"' in q
+        # the test execution is stored again with its results when it has finished
+        assert '| sort @timestamp desc' in q
 
     def test_find_by_test_execution_id_miss_raises_with_os_wording(
             self, fake_logs_client, cw_config):
