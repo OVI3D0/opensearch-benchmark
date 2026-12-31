@@ -662,11 +662,12 @@ class TestCloudWatchMetricsStoreWrite:
         assert len(probes) == 1
         assert slept == []
 
-    def test_wait_for_ingest_keeps_polling_on_transient_error(self, fake_logs_client, cw_config):
+    def test_wait_for_ingest_polls_until_all_events_are_visible(self, fake_logs_client, cw_config):
         # M5 counterpart: a TRANSIENT read failure (throttle/timeout) must NOT
         # bail — it is treated like a not-yet-ingested probe and keeps backing
-        # off until the event becomes visible.
+        # off until every shipped event is visible.
         store = self._open_store(fake_logs_client, cw_config)
+        store._shipped_events = 5
         calls = []
 
         def flaky(query, limit=1):
@@ -674,7 +675,7 @@ class TestCloudWatchMetricsStoreWrite:
             if len(calls) == 1:
                 raise insights.InsightsQueryError(
                     "Insights query q-1 did not complete within 30s")
-            return [{"count": "5"}]
+            return [{"count": "3" if len(calls) == 2 else "5"}]
 
         slept = []
         store._probe_insights = flaky
@@ -684,8 +685,8 @@ class TestCloudWatchMetricsStoreWrite:
             store._wait_for_ingest()
         finally:
             insights.safe_sleep = original_sleep
-        assert len(calls) == 2
-        assert len(slept) == 1
+        assert len(calls) == 3
+        assert len(slept) == 2
 
 
 # ----------------------------------------------------- TestRun + Results stores

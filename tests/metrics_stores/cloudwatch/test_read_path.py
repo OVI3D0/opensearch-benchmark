@@ -479,10 +479,10 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         fake_logs_client.queue_query_results(
             make_insights_rows([{"count": "1"}]))
         store.flush(refresh=True)
-        # A count(*) probe scoped to this run must have been issued.
+        # A count(*) probe scoped to this run's log stream must have been issued.
         probes = [c["queryString"] for c in fake_logs_client.start_query_calls]
         assert any("stats count(*) as count" in q
-                   and 'TestExecutionId = "abc-123"' in q for q in probes)
+                   and '@logStream = "big5/abc-123/' in q for q in probes)
 
     def test_flush_no_refresh_skips_ingest_wait(self, fake_logs_client, open_store):
         # B1: intermediate flushes (refresh=False) stay fast — no probe.

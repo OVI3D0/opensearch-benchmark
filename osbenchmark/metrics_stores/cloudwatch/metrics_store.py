@@ -141,6 +141,7 @@ class CloudWatchMetricsStore(MetricsStore):
         # In-memory buffer of pre-formatted ``{"timestamp", "message"}`` dicts.
         self._buffered_events = []
         self._buffered_bytes = 0
+        self._shipped_events = 0
 
     def open(self, test_execution_id=None, test_execution_timestamp=None,
              workload_name=None, test_procedure_name=None,
@@ -270,6 +271,7 @@ class CloudWatchMetricsStore(MetricsStore):
             self._buffered_events = events_to_send + self._buffered_events
             self._buffered_bytes = prior_bytes + self._buffered_bytes
             raise
+        self._shipped_events += sent
         sw.stop()
         self.logger.info(
             "CloudWatch datastore: shipped %d EMF events to %s in %.3fs",
@@ -279,9 +281,8 @@ class CloudWatchMetricsStore(MetricsStore):
 
     def _wait_for_ingest(self):
         """
-        Poll Logs Insights until at least one event for the current
-        test-execution is queryable, or until ``_REFRESH_MAX_WAIT_SECONDS``
-        elapses. Bridges CloudWatch Logs' PutLogEvents-to-Insights ingest
+        Poll Logs Insights until all events this store has shipped are
+        queryable, or until ``_REFRESH_MAX_WAIT_SECONDS`` elapses. Bridges CloudWatch Logs' PutLogEvents-to-Insights ingest
         lag so ``calculate_results`` reads populated data.
 
         Returns without waiting if the store was never opened for writes
@@ -295,10 +296,9 @@ class CloudWatchMetricsStore(MetricsStore):
             # Read-only store (never opened for writes) — nothing was shipped
             # from this instance, so there is nothing to wait for.
             return
-        # Scope the probe to this run so we never see a prior run's events.
+        # The stream is specific to this run and process, so it holds exactly the events counted in _shipped_events.
         query = (
-            f'filter (TestRunId = "{self._test_execution_id}" '
-            f'or TestExecutionId = "{self._test_execution_id}")\n'
+            f'filter @logStream = "{self._log_stream_name()}"\n'
             f"| stats count(*) as count"
         )
         attempt = 0
@@ -325,19 +325,19 @@ class CloudWatchMetricsStore(MetricsStore):
             count = 0
             if rows:
                 count = int(insights.to_float(rows[0].get("count")) or 0)
-            if count > 0:
+            if count >= self._shipped_events:
                 self.logger.info(
                     "CloudWatch datastore: ingest visible after %d probe(s); "
                     "results are queryable.", attempt + 1)
                 return
             if waited >= _REFRESH_MAX_WAIT_SECONDS:
                 self.logger.warning(
-                    "CloudWatch datastore: events for test execution %s were "
-                    "not queryable within %.0fs of the final flush; the run "
-                    "summary/results may be blank. Raw samples are preserved "
+                    "CloudWatch datastore: only %d of %d events for test "
+                    "execution %s were queryable within %.0fs of the final "
+                    "flush; the run summary/results may be incomplete. Raw samples are preserved "
                     "in CloudWatch Logs and remain queryable once ingest "
                     "completes.",
-                    self._test_execution_id, _REFRESH_MAX_WAIT_SECONDS)
+                    count, self._shipped_events, self._test_execution_id, _REFRESH_MAX_WAIT_SECONDS)
                 return
             wait = min(
                 _REFRESH_MAX_BACKOFF_SECONDS,
