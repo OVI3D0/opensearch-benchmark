@@ -349,7 +349,7 @@ class TestMetricsStoreReads:
         assert 'SampleType = "normal"' in q
 
     def test_utc_timezone_window(self, fake_logs_client, open_store):
-        # Commit-11 regression: time.from_is8601 returns naive datetimes;
+        # Commit-11 regression: time.from_iso8601 returns naive datetimes;
         # we must attach UTC explicitly or the Insights window is off by
         # the local timezone offset (potentially hours).
         fake_logs_client.queue_query_results([])

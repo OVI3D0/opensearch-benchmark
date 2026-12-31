@@ -393,13 +393,13 @@ class CloudWatchMetricsStore(MetricsStore):
         the test-execution timestamp (epoch seconds) up to "now"; broad enough
         that a slow benchmark plus clock skew still falls inside.
 
-        ``time.from_is8601`` returns a naive datetime — we explicitly
+        ``time.from_iso8601`` returns a naive datetime — we explicitly
         attach UTC because OSB's ``to_iso8601`` (osbenchmark/time.py:38)
         always serializes UTC, and ``.timestamp()`` on a naive datetime
         would otherwise apply the local timezone and skew the window by
         hours on non-UTC hosts.
         """
-        ts = time.from_is8601(self._test_execution_timestamp)
+        ts = time.from_iso8601(self._test_execution_timestamp)
         ts_utc = ts.replace(tzinfo=_datetime.timezone.utc)
         start = int(ts_utc.timestamp()) - 60  # 60s grace for clock skew
         end = int(_time.time()) + 60
