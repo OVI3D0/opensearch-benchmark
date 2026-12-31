@@ -56,6 +56,7 @@ from osbenchmark.metrics_stores.cloudwatch.log_streams import (
     _MAX_BATCH_BYTES,
     _MAX_EVENTS_PER_BATCH,
 )
+from osbenchmark.utils import console
 
 
 # Source-of-truth for flush thresholds lives in log_streams.py; re-import
@@ -305,11 +306,8 @@ class CloudWatchMetricsStore(MetricsStore):
                     # backoff budget is wasted time — the summary will be blank
                     # regardless. Bail immediately; the raw samples are still
                     # preserved in CloudWatch Logs.
-                    self.logger.warning(
-                        "CloudWatch datastore: Logs Insights read is "
-                        "permanently unavailable (%s); skipping the ingest "
-                        "wait. The run summary/results will be blank, but raw "
-                        "samples are preserved in CloudWatch Logs.", e)
+                    console.warn(f"The results will be blank because the samples cannot be read back from CloudWatch ({e}). They are "
+                                 "preserved in CloudWatch Logs.", logger=self.logger)
                     return
                 # Transient failure — treat like a not-yet-ingested probe and
                 # keep backing off within the budget.
@@ -323,13 +321,8 @@ class CloudWatchMetricsStore(MetricsStore):
                     "results are queryable.", attempt + 1)
                 return
             if waited >= _REFRESH_MAX_WAIT_SECONDS:
-                self.logger.warning(
-                    "CloudWatch datastore: only %d of %d events for test "
-                    "execution %s were queryable within %.0fs of the final "
-                    "flush; the run summary/results may be incomplete. Raw samples are preserved "
-                    "in CloudWatch Logs and remain queryable once ingest "
-                    "completes.",
-                    count, expected, self._test_execution_id, _REFRESH_MAX_WAIT_SECONDS)
+                console.warn(f"The results may be incomplete because only {count} of {expected} samples were readable from CloudWatch "
+                             f"after {_REFRESH_MAX_WAIT_SECONDS:.0f}s. All samples are preserved in CloudWatch Logs.", logger=self.logger)
                 return
             wait = min(
                 _REFRESH_MAX_BACKOFF_SECONDS,
