@@ -23,11 +23,13 @@
 # under the License.
 
 import collections
+import datetime
 import logging
 import os
 import signal
 import sys
 
+import psutil
 import tabulate
 import thespian.actors
 
@@ -84,6 +86,10 @@ class Success:
     pass
 
 
+class GetProcessId:
+    pass
+
+
 class BenchmarkActor(actor.BenchmarkActor):
     def __init__(self):
         super().__init__()
@@ -109,6 +115,9 @@ class BenchmarkActor(actor.BenchmarkActor):
 
     def receiveUnrecognizedMessage(self, msg, sender):
         self.logger.info("BenchmarkActor received unknown message [%s] (ignoring).", (str(msg)))
+
+    def receiveMsg_GetProcessId(self, msg, sender):
+        self.send(sender, os.getpid())
 
     @actor.no_retry("test execution orchestrator")  # pylint: disable=no-value-for-parameter
     def receiveMsg_Setup(self, msg, sender):
@@ -268,6 +277,25 @@ class BenchmarkCoordinator:
         self.metrics_store.close()
 
 
+def wait_for_result(actor_system, benchmark_actor, setup):
+    """
+    Asks the benchmark actor to run the benchmark and waits for its result. Thespian doesn't report if the actor's process has died, so
+    this checks it regularly.
+    """
+    interval = datetime.timedelta(seconds=5)
+    process_id = actor_system.ask(benchmark_actor, GetProcessId())
+    result = actor_system.ask(benchmark_actor, setup, interval)
+    while result is None:
+        try:
+            alive = psutil.Process(process_id).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            alive = False
+        result = actor_system.listen(interval if alive else 0)
+        if result is None and not alive:
+            raise exceptions.BenchmarkError("The benchmark actor has exited prematurely.")
+    return result
+
+
 def run_test(cfg, sources=False, distribution=False, external=False, docker=False):
     logger = logging.getLogger(__name__)
     # at this point an actor system has to run and we should only join
@@ -276,7 +304,7 @@ def run_test(cfg, sources=False, distribution=False, external=False, docker=Fals
     # cancel the benchmark on SIGTERM as well, otherwise the actors would keep sending requests after this process has exited
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        result = actor_system.ask(benchmark_actor, Setup(cfg, sources, distribution, external, docker))
+        result = wait_for_result(actor_system, benchmark_actor, Setup(cfg, sources, distribution, external, docker))
         if isinstance(result, Success):
             logger.info("OSB has finished successfully.")
         # may happen if one of the load generators has detected that the user has cancelled the benchmark.
