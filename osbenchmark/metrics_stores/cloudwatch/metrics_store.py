@@ -141,7 +141,8 @@ class CloudWatchMetricsStore(MetricsStore):
         # In-memory buffer of pre-formatted ``{"timestamp", "message"}`` dicts.
         self._buffered_events = []
         self._buffered_bytes = 0
-        self._shipped_events = 0
+        # number of events shipped per log stream, including those of other processes (see bulk_add)
+        self._shipped_events = collections.defaultdict(int)
 
     def open(self, test_execution_id=None, test_execution_timestamp=None,
              workload_name=None, test_procedure_name=None,
@@ -271,7 +272,7 @@ class CloudWatchMetricsStore(MetricsStore):
             self._buffered_events = events_to_send + self._buffered_events
             self._buffered_bytes = prior_bytes + self._buffered_bytes
             raise
-        self._shipped_events += sent
+        self._shipped_events[self._log_stream_name()] += sent
         sw.stop()
         self.logger.info(
             "CloudWatch datastore: shipped %d EMF events to %s in %.3fs",
@@ -281,26 +282,17 @@ class CloudWatchMetricsStore(MetricsStore):
 
     def _wait_for_ingest(self):
         """
-        Poll Logs Insights until all events this store has shipped are
-        queryable, or until ``_REFRESH_MAX_WAIT_SECONDS`` elapses. Bridges CloudWatch Logs' PutLogEvents-to-Insights ingest
-        lag so ``calculate_results`` reads populated data.
-
-        Returns without waiting if the store was never opened for writes
-        (no read client available). Once the cumulative backoff budget
-        reaches ``_REFRESH_MAX_WAIT_SECONDS``, logs a WARNING and returns so
-        the run still completes (with a possibly-blank summary) rather than
-        hanging indefinitely. Sleeps via ``insights.safe_sleep`` so the
-        wait shares the read path's test-time monkeypatch.
+        Poll Logs Insights until all events of this run are queryable, so that
+        ``calculate_results`` reads complete data. Gives up with a warning after
+        ``_REFRESH_MAX_WAIT_SECONDS`` rather than hanging. Sleeps via
+        ``insights.safe_sleep`` so the wait shares the read path's test-time
+        monkeypatch.
         """
-        if self._writer is None:
-            # Read-only store (never opened for writes) — nothing was shipped
-            # from this instance, so there is nothing to wait for.
+        if not self._shipped_events:
             return
-        # The stream is specific to this run and process, so it holds exactly the events counted in _shipped_events.
-        query = (
-            f'filter @logStream = "{self._log_stream_name()}"\n'
-            f"| stats count(*) as count"
-        )
+        expected = sum(self._shipped_events.values())
+        streams = ", ".join(f'"{stream}"' for stream in self._shipped_events)
+        query = f"filter @logStream in [{streams}]\n| stats count(*) as count"
         attempt = 0
         waited = 0.0
         while True:
@@ -325,7 +317,7 @@ class CloudWatchMetricsStore(MetricsStore):
             count = 0
             if rows:
                 count = int(insights.to_float(rows[0].get("count")) or 0)
-            if count >= self._shipped_events:
+            if count >= expected:
                 self.logger.info(
                     "CloudWatch datastore: ingest visible after %d probe(s); "
                     "results are queryable.", attempt + 1)
@@ -337,7 +329,7 @@ class CloudWatchMetricsStore(MetricsStore):
                     "flush; the run summary/results may be incomplete. Raw samples are preserved "
                     "in CloudWatch Logs and remain queryable once ingest "
                     "completes.",
-                    count, self._shipped_events, self._test_execution_id, _REFRESH_MAX_WAIT_SECONDS)
+                    count, expected, self._test_execution_id, _REFRESH_MAX_WAIT_SECONDS)
                 return
             wait = min(
                 _REFRESH_MAX_BACKOFF_SECONDS,
@@ -348,12 +340,13 @@ class CloudWatchMetricsStore(MetricsStore):
             attempt += 1
 
     def to_externalizable(self, clear=False):
-        # Buffered events have already been transformed to EMF; we don't
-        # ship them across the actor boundary the way InMemoryMetricsStore
-        # does. Force a flush so nothing is lost. ``clear`` is accepted
-        # for interface parity but has no separate meaning here — flushing
-        # is the only externalization step.
+        # The events are already in CloudWatch, the process that reads them only needs to know how many to wait for.
         self.flush(refresh=False)
+        return self._shipped_events
+
+    def bulk_add(self, memento):
+        if memento:
+            self._shipped_events.update(memento)
 
     def close(self):
         """

@@ -607,6 +607,7 @@ class TestCloudWatchMetricsStoreWrite:
         # become queryable, so _wait_for_ingest must bail immediately instead of
         # sleeping out the full backoff budget. It probes once and returns.
         store = self._open_store(fake_logs_client, cw_config)
+        store.bulk_add({"stream": 1})
         probes = []
 
         def deny(query, limit=1):
@@ -625,12 +626,20 @@ class TestCloudWatchMetricsStoreWrite:
         assert len(probes) == 1
         assert slept == []
 
+    def test_externalizes_the_number_of_shipped_events(self, fake_logs_client, cw_config):
+        store = self._open_store(fake_logs_client, cw_config)
+        store.put_value_cluster_level(name="service_time", value=1.0, unit="ms")
+
+        assert store.to_externalizable() == {store._log_stream_name(): 1}
+
     def test_wait_for_ingest_polls_until_all_events_are_visible(self, fake_logs_client, cw_config):
         # A TRANSIENT read failure (throttle/timeout) must NOT
         # bail — it is treated like a not-yet-ingested probe and keeps backing
         # off until every shipped event is visible.
         store = self._open_store(fake_logs_client, cw_config)
-        store._shipped_events = 5
+        # another process has shipped 5 events in total
+        store.bulk_add({"stream": 3})
+        store.bulk_add({"stream": 5})
         calls = []
 
         def flaky(query, limit=1):
