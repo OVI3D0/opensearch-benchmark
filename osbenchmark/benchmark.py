@@ -815,7 +815,7 @@ def create_arg_parser():
     )
     test_execution_parser.add_argument(
         "--no-await",
-        help="Dispatch search requests at the configured rate without waiting for responses or collecting request metrics.",
+        help="Send search requests at their target throughput without waiting for responses or collecting request metrics (default: false).",
         action="store_true",
         default=False
     )
