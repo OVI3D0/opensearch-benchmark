@@ -167,7 +167,8 @@ def test_setup_checks_no_await_before_running(_, load_workload, create_test_exec
     ("coordinator", True, None),
     ("other", False, None),
 ])
-def test_aborts_if_a_child_actor_exits_prematurely(address, cancelled, message):
+@mock.patch("osbenchmark.actor.log.post_configure_actor_logging")
+def test_aborts_if_a_child_actor_exits_prematurely(_, address, cancelled, message):
     actor = test_execution_orchestrator.BenchmarkActor()
     actor.send = mock.Mock()
     actor.builder, actor.main_worker_coordinator = "builder", "coordinator"
