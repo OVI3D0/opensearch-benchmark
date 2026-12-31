@@ -82,15 +82,9 @@ def load(cfg) -> CloudWatchConfig:
     metrics_log_group = _opt_str(
         cfg, "datastore.log_group.metrics",
         default=bare_log_group or "benchmark-metrics")
-    # back-compat: prefer the 3.x key datastore.log_group.test_executions, fall back to the
-    # pre-3.x key datastore.log_group.test_runs. Read-side only — the write target is unchanged
-    # and the old default group benchmark-test-runs stays readable.
     test_executions_log_group = _opt_str(
-        cfg, "datastore.log_group.test_executions", default=None)
-    if test_executions_log_group is None:
-        test_executions_log_group = _opt_str(
-            cfg, "datastore.log_group.test_runs",
-            default=bare_log_group or "benchmark-test-runs")
+        cfg, "datastore.log_group.test_executions",
+        default=bare_log_group or "benchmark-test-executions")
     results_log_group = _opt_str(
         cfg, "datastore.log_group.results",
         default=bare_log_group or "benchmark-results")

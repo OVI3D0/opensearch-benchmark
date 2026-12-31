@@ -82,7 +82,7 @@ class TestInsightsHelper:
 
     def test_unknown_status_is_transient(self, fake_logs_client):
         # Unknown is documented as "we don't know yet" — must not be
-        # treated as terminal. Commit-10 regression.
+        # treated as terminal.
         rows = make_insights_rows([{"x": "1"}])
         fake_logs_client.queue_query_results(
             rows, status_sequence=["Unknown", "Unknown", "Complete"])
@@ -272,7 +272,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
     def test_get_one_relative_time_ms_coerced_to_float(self, fake_logs_client, open_store):
         # GlobalStatsCalculator.duration reads doc["relative-time-ms"].
         # Insights returns it as a string — we must coerce to float.
-        # Commit-11 regression.
+        #
         fake_logs_client.queue_query_results(make_insights_rows([
             {"service_time": "12.3", "Unit": "ms", "RelativeTimeMs": "1234.5",
              "@timestamp": "1000"}
@@ -289,7 +289,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
 
     def test_get_unit(self, fake_logs_client, open_store):
         # MetricsStore.get_unit calls _get with mapper=lambda doc: doc["unit"].
-        # Commit-11 regression: store must expose Unit in the doc shape.
+        # Store must expose Unit in the doc shape.
         fake_logs_client.queue_query_results(make_insights_rows([
             {"service_time": "12.3", "Unit": "ms", "Task": "term",
              "OperationType": "search", "SampleType": "normal"}
@@ -343,9 +343,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         store = open_store()
         store.get_stats("x")
         q = fake_logs_client.start_query_calls[-1]["queryString"]
-        # read-both: the scoping filter ORs the pre-3.x TestRunId and the 3.x
-        # TestExecutionId so historical CW data stays queryable.
-        assert '(TestRunId = "abc-123" or TestExecutionId = "abc-123")' in q
+        assert 'TestExecutionId = "abc-123"' in q
 
     def test_sample_type_enum_lowercased(self, fake_logs_client, open_store):
         fake_logs_client.queue_query_results([])
@@ -355,7 +353,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert 'SampleType = "normal"' in q
 
     def test_utc_timezone_window(self, fake_logs_client, open_store):
-        # Commit-11 regression: time.from_iso8601 returns naive datetimes;
+        # Time.from_iso8601 returns naive datetimes;
         # we must attach UTC explicitly or the Insights window is off by
         # the local timezone offset (potentially hours).
         fake_logs_client.queue_query_results([])
@@ -396,7 +394,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert "`" not in task_part[task_part.index('"') + 1:task_part.rindex('"')]
 
     def test_recall_metric_name_sanitized_on_read(self, fake_logs_client, open_store):
-        # H1: recall@k is stored (write path) under the sanitized key
+        # Recall@k is stored (write path) under the sanitized key
         # recall_k; the read path must query the SAME sanitized field name,
         # not the raw recall@k, or the metric is never found.
         fake_logs_client.queue_query_results([])
@@ -407,7 +405,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert "recall@k" not in q
 
     def test_get_raw_reads_value_under_sanitized_name(self, fake_logs_client, open_store):
-        # L1: the Insights row is keyed by the SANITIZED metric name (recall@k
+        # The Insights row is keyed by the SANITIZED metric name (recall@k
         # -> recall_k, matching the write path). _row_to_doc must read the
         # value under the sanitized name; reading the raw "recall@k" would
         # return None and report the metric as missing.
@@ -420,7 +418,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert rows[0]["value"] == 0.87
 
     def test_get_one_sort_key_translated_to_emf_field(self, fake_logs_client, open_store):
-        # M1: duration() sorts on canonical `relative-time-ms`, but the EMF
+        # Duration() sorts on canonical `relative-time-ms`, but the EMF
         # write path stores it as RelativeTimeMs — the sort must reference
         # the stored name so it orders on a populated field.
         fake_logs_client.queue_query_results(make_insights_rows([
@@ -433,7 +431,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert "relative-time-ms" not in q
 
     def test_get_raw_skips_rows_missing_mapper_field(self, fake_logs_client, open_store):
-        # M2: shard_stats maps onto doc['per-shard'], which the EMF write
+        # Shard_stats maps onto doc['per-shard'], which the EMF write
         # path never persists. get_raw must skip such rows (fail-soft) rather
         # than let the KeyError abort the whole result calculation.
         fake_logs_client.queue_query_results(make_insights_rows([
@@ -445,7 +443,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert result == []
 
     def test_get_raw_reconstructs_ml_fields(self, fake_logs_client, open_store):
-        # M2: ml_processing_time_stats reads job/min/mean/median/max, which
+        # Ml_processing_time_stats reads job/min/mean/median/max, which
         # the telemetry write path persists as queryable top-level fields.
         fake_logs_client.queue_query_results(make_insights_rows([
             {"ml_processing_time": "5", "job": "job-1", "min": "1.0",
@@ -459,7 +457,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert rows[0]["max"] == 3.0
 
     def test_get_raw_reconstructs_transform_id(self, fake_logs_client, open_store):
-        # M2: total_transform_metric keys off meta.transform_id.
+        # Total_transform_metric keys off meta.transform_id.
         fake_logs_client.queue_query_results(make_insights_rows([
             {"transform_search_total": "42", "meta.transform_id": "t-1",
              "Unit": "docs"},
@@ -469,7 +467,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
         assert rows[0]["meta"]["transform_id"] == "t-1"
 
     def test_flush_refresh_waits_for_ingest(self, fake_logs_client, open_store):
-        # B1: flush(refresh=True) must poll Insights until the current run's
+        # Flush(refresh=True) must poll Insights until the current run's
         # events are visible before returning, bridging CW's ingest lag.
         store = open_store()
         store.put_value_cluster_level(
@@ -485,7 +483,7 @@ class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
                    and '@logStream = "big5/abc-123/' in q for q in probes)
 
     def test_flush_no_refresh_skips_ingest_wait(self, fake_logs_client, open_store):
-        # B1: intermediate flushes (refresh=False) stay fast — no probe.
+        # Intermediate flushes (refresh=False) stay fast — no probe.
         store = open_store()
         store.put_value_cluster_level(
             name="service_time", value=1.0, unit="ms", task="term",
@@ -506,12 +504,10 @@ class _StoreCfg:
         return self._o.get((section, key), default_value)
 
 
-# read-both: LEGACY-format stored doc (pre-3.x test-run-id / test-run-timestamp).
-# Kept on purpose to prove TestExecution.from_dict still parses old CW data.
 _VALID_TEST_DOC = {
     "benchmark-version": "2.3.0",
-    "test-run-id": "run-abc",
-    "test-run-timestamp": "20260622T120000Z",
+    "test-execution-id": "run-abc",
+    "test-execution-timestamp": "20260622T120000Z",
     "environment": "default",
     "pipeline": "benchmark-only",
     "workload": "geonames",
@@ -583,17 +579,7 @@ class TestCloudWatchTestExecutionStoreReads:
         run = store.find_by_test_execution_id("run-abc")
         assert run.test_execution_id == "run-abc"
         q = fake_logs_client.start_query_calls[-1]["queryString"]
-        # read-both: the raw-field filter ORs the pre-3.x and 3.x dashed keys.
-        assert '`test-run-id` = "run-abc" or `test-execution-id` = "run-abc"' in q
-
-    def test_find_by_test_execution_id_new_format_roundtrips(self, fake_logs_client, cw_config):
-        # read-both: lookup resolves a doc stored with the 3.x key.
-        fake_logs_client.queue_query_results([
-            [{"field": "@message", "value": json.dumps(_VALID_TEST_DOC_NEW)}]
-        ])
-        store = self._store(fake_logs_client, cw_config)
-        run = store.find_by_test_execution_id("exec-xyz")
-        assert run.test_execution_id == "exec-xyz"
+        assert '`test-execution-id` = "run-abc"' in q
 
     def test_find_by_test_execution_id_miss_raises_with_os_wording(
             self, fake_logs_client, cw_config):

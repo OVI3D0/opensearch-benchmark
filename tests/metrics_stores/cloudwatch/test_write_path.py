@@ -78,26 +78,9 @@ class TestConfigLoad:
         assert c.region is None  # optional; boto3 resolves from chain
         assert c.namespace == "OSB"
         assert c.metrics_log_group == "benchmark-metrics"
-        assert c.test_executions_log_group == "benchmark-test-runs"
+        assert c.test_executions_log_group == "benchmark-test-executions"
         assert c.results_log_group == "benchmark-results"
         assert c.log_retention_days is None
-
-    def test_new_log_group_key_preferred(self):
-        # read-both: the 3.x key datastore.log_group.test_executions wins.
-        cfg = _Cfg({
-            ("reporting", "datastore.log_group.test_executions"): "cfg-new-group",
-            ("reporting", "datastore.log_group.test_runs"): "cfg-old-group",
-        })
-        c = cw_config_mod.load(cfg)
-        assert c.test_executions_log_group == "cfg-new-group"
-
-    def test_legacy_log_group_key_still_read(self):
-        # read-both: with only the pre-3.x key set, it is honoured for back-compat.
-        cfg = _Cfg({
-            ("reporting", "datastore.log_group.test_runs"): "cfg-old-group",
-        })
-        c = cw_config_mod.load(cfg)
-        assert c.test_executions_log_group == "cfg-old-group"
 
     def test_explicit_overrides(self):
         cfg = _Cfg({
@@ -125,7 +108,7 @@ class TestConfigLoad:
         assert c.log_retention_days == 1096
 
     def test_bare_log_group_used_as_default_for_all(self):
-        # L1: a bare `datastore.log_group = X` (no dotted sub-key) is a
+        # A bare `datastore.log_group = X` (no dotted sub-key) is a
         # shared default for all three specific groups instead of being
         # silently ignored.
         cfg = _Cfg({("reporting", "datastore.log_group"): "shared-lg"})
@@ -135,7 +118,7 @@ class TestConfigLoad:
         assert c.results_log_group == "shared-lg"
 
     def test_specific_log_group_key_overrides_bare_default(self):
-        # L1: a specific sub-key still wins over the bare default.
+        # A specific sub-key still wins over the bare default.
         cfg = _Cfg({
             ("reporting", "datastore.log_group"): "shared-lg",
             ("reporting", "datastore.log_group.metrics"): "metrics-specific",
@@ -151,13 +134,10 @@ class TestConfigLoad:
 
 class TestEmfBuildEvent:
     def _doc(self, **overrides):
-        # NOTE: pre-3.x input keys (test-run-id / test-run-timestamp) on purpose —
-        # this fixture proves build_event still reads the LEGACY in-process doc keys.
-        # A new-format counterpart lives in test_run_identity_read_both below.
         doc = {
             "@timestamp": 1709654400000,
-            "test-run-id": "abc-123",
-            "test-run-timestamp": "20260622T120000Z",
+            "test-execution-id": "abc-123",
+            "test-execution-timestamp": "20260622T120000Z",
             "environment": "default",
             "workload": "big5",
             "test_procedure": "p",
@@ -184,8 +164,6 @@ class TestEmfBuildEvent:
         assert evt["OperationType"] == "search"
         assert evt["SampleType"] == "normal"
         # Run-identity fields land at top level (queryable, not dimensions).
-        # WRITE-assert: production emits the reverted 3.x TestExecutionId even
-        # though this fixture fed the legacy test-run-id input key (read-both).
         assert evt["TestExecutionId"] == "abc-123"
         assert evt["Environment"] == "default"
         assert evt["Operation"] == "term"
@@ -207,24 +185,9 @@ class TestEmfBuildEvent:
             {"Name": "service_time", "Unit": "Milliseconds", "StorageResolution": 1}
         ]
 
-    def test_run_identity_read_both(self):
-        # read-both: build_event must accept the 3.x input keys
-        # (test-execution-id / test-execution-timestamp) just like the legacy
-        # ones exercised by _doc(). Production emits the reverted TestExecutionId.
-        doc = {
-            "@timestamp": 1709654400000,
-            "test-execution-id": "exec-999",
-            "test-execution-timestamp": "20260622T120000Z",
-            "name": "service_time",
-            "value": 12.3,
-            "unit": "ms",
-        }
-        evt = emf.build_event(doc, namespace="OSB")
-        assert evt["TestExecutionId"] == "exec-999"
-
     def test_no_dimensions_uses_inner_empty(self):
         # EMF schema needs `Dimensions: [[]]` for the no-dim case, NOT
-        # `Dimensions: []`. Regression for the commit-5 fix.
+        # `Dimensions: []`.
         evt = emf.build_event(
             {"name": "x", "value": 1.0, "@timestamp": 1},
             namespace="OSB")
@@ -459,7 +422,7 @@ class TestLogStreamWriter:
         assert "exceeds" in caplog.text
 
     def test_event_at_overhead_boundary_is_accepted(self, fake_logs_client):
-        # L6: the per-event overhead must be applied exactly once. A message of
+        # The per-event overhead must be applied exactly once. A message of
         # _MAX_EVENT_BYTES content bytes (message + 26-byte overhead == the real
         # 256 KB CloudWatch cap) is within the limit and MUST be shipped, not
         # dropped. The old guard double-counted the overhead and wrongly dropped
@@ -470,13 +433,13 @@ class TestLogStreamWriter:
         assert sent == 1
 
     def test_per_event_cap_is_256kb_not_1mib(self):
-        # M3: CloudWatch's per-event max is 256 KB, not the 1 MiB batch cap.
+        # CloudWatch's per-event max is 256 KB, not the 1 MiB batch cap.
         # An event in the 256 KB..1 MiB range must be treated as oversized.
         assert _MAX_EVENT_BYTES == 262_144 - _PER_EVENT_OVERHEAD_BYTES
         assert _MAX_BATCH_BYTES == 1_048_576
 
     def test_dropped_event_count_reconciled_in_log(self, fake_logs_client, caplog):
-        # L2: the reconciled ship count must surface dropped events so
+        # The reconciled ship count must surface dropped events so
         # "shipped N" never silently overstates delivery.
         w = LogStreamWriter(fake_logs_client, "g", "s")
         huge = "x" * (_MAX_EVENT_BYTES + 1)
@@ -629,7 +592,7 @@ class TestCloudWatchMetricsStoreWrite:
         assert len(fake_logs_client.put_calls) == 1
 
     def test_close_does_not_wait_for_ingest(self, fake_logs_client, cw_config):
-        # M4: on_benchmark_complete already flushed with refresh=True and paid
+        # On_benchmark_complete already flushed with refresh=True and paid
         # the ingest wait once. close() must flush with refresh=False so it does
         # NOT run a second _wait_for_ingest (which would double shutdown time).
         store = self._open_store(fake_logs_client, cw_config)
@@ -640,7 +603,7 @@ class TestCloudWatchMetricsStoreWrite:
         assert calls == []
 
     def test_wait_for_ingest_bails_on_permanent_read_error(self, fake_logs_client, cw_config):
-        # M5: a permanent read failure (e.g. logs:StartQuery denied) can never
+        # A permanent read failure (e.g. logs:StartQuery denied) can never
         # become queryable, so _wait_for_ingest must bail immediately instead of
         # sleeping out the full backoff budget. It probes once and returns.
         store = self._open_store(fake_logs_client, cw_config)
@@ -663,7 +626,7 @@ class TestCloudWatchMetricsStoreWrite:
         assert slept == []
 
     def test_wait_for_ingest_polls_until_all_events_are_visible(self, fake_logs_client, cw_config):
-        # M5 counterpart: a TRANSIENT read failure (throttle/timeout) must NOT
+        # A TRANSIENT read failure (throttle/timeout) must NOT
         # bail — it is treated like a not-yet-ingested probe and keeps backing
         # off until every shipped event is visible.
         store = self._open_store(fake_logs_client, cw_config)
@@ -689,7 +652,7 @@ class TestCloudWatchMetricsStoreWrite:
         assert len(slept) == 2
 
 
-# ----------------------------------------------------- TestRun + Results stores
+# ----------------------------------------------------- TestExecution + Results stores
 
 
 class _StoreCfg:

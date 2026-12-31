@@ -56,7 +56,7 @@ class CloudWatchClientFactory:
     Builds boto3 clients for the CloudWatch datastore.
 
     The factory is configured once per process from a CloudWatchConfig and
-    produces ``logs`` and ``cloudwatch`` clients on demand. Credentials are
+    produces ``logs`` clients on demand. Credentials are
     resolved by boto3 at session-creation time using the default provider
     chain — env vars, profile, AssumeRole (via the configured profile's
     source_profile), web identity, SSO, shared credentials/config, container
@@ -134,10 +134,6 @@ class CloudWatchClientFactory:
     def logs_client(self):
         """Return a boto3 CloudWatch Logs client."""
         return self._session.client("logs")
-
-    def cloudwatch_client(self):
-        """Return a boto3 CloudWatch (Metrics) client."""
-        return self._session.client("cloudwatch")
 
     def probe_caller_identity(self) -> CallerIdentity:
         """

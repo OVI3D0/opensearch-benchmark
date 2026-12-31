@@ -101,7 +101,7 @@ def ensure_log_group(logs_client, log_group: str,
 
     Note: ``retention_days`` is applied on every call. Last-writer wins if
     multiple workers / runs disagree on the value, but the config layer
-    (commit #3) already validates against the CloudWatch retention enum so
+    already validates against the CloudWatch retention enum so
     the value is at least always a legal one.
     """
     logger = logging.getLogger(__name__)

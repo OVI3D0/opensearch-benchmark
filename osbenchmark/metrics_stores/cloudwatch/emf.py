@@ -178,14 +178,10 @@ def build_event(doc: Dict[str, Any], namespace: str) -> Optional[Dict[str, Any]]
 
     # Top-level fields (queryable via Logs Insights, NOT dimensions — keeps
     # custom-metric cardinality bounded).
-    # back-compat: accept both 3.x test-execution-id and pre-3.x test-run-id from the in-process doc.
-    test_execution_id = doc.get("test-execution-id") or doc.get("test-run-id")
+    test_execution_id = doc.get("test-execution-id")
     if test_execution_id is not None:
-        # Phase D4: emit the 3.x TestExecutionId. Reads OR both TestRunId and
-        # TestExecutionId (see metrics_store.py), so historical CloudWatch data
-        # written with TestRunId stays queryable.
         event["TestExecutionId"] = test_execution_id
-    test_execution_timestamp = doc.get("test-execution-timestamp") or doc.get("test-run-timestamp")
+    test_execution_timestamp = doc.get("test-execution-timestamp")
     if test_execution_timestamp is not None:
         event["TestExecutionTimestamp"] = test_execution_timestamp
     if doc.get("environment") is not None:
@@ -282,8 +278,6 @@ def _sanitize_metric_name(name: str) -> str:
 # doc for metrics. Anything else that happens to be numeric becomes a metric.
 _TELEMETRY_NON_METRIC_FIELDS = frozenset({
     "@timestamp", "relative-time-ms",
-    # back-compat: skip both pre-3.x test-run-* and 3.x test-execution-* keys as metrics.
-    "test-run-id", "test-run-timestamp",
     "test-execution-id", "test-execution-timestamp",
     "environment", "workload", "test_procedure",
     "cluster-config-instance",
@@ -373,12 +367,10 @@ def build_telemetry_event(doc: Dict[str, Any], namespace: str) -> List[Dict[str,
             event[event_key] = value
             dimensions_present.append(event_key)
 
-    # back-compat: accept both 3.x test-execution-* and pre-3.x test-run-* keys from the in-process doc.
-    test_execution_id = doc.get("test-execution-id") or doc.get("test-run-id")
+    test_execution_id = doc.get("test-execution-id")
     if test_execution_id is not None:
-        # Phase D4: emit 3.x TestExecutionId (reads OR both names for old data).
         event["TestExecutionId"] = test_execution_id
-    test_execution_timestamp = doc.get("test-execution-timestamp") or doc.get("test-run-timestamp")
+    test_execution_timestamp = doc.get("test-execution-timestamp")
     if test_execution_timestamp is not None:
         event["TestExecutionTimestamp"] = test_execution_timestamp
 

@@ -68,7 +68,7 @@ All keys live in the `[reporting]` section of `benchmark.ini`.
 | `datastore.region` | (from boto3 chain) | AWS region. Optional — boto3 also reads `AWS_REGION`, `AWS_DEFAULT_REGION`, or the active profile's region. |
 | `datastore.namespace` | `OSB` | CloudWatch Metrics namespace. |
 | `datastore.log_group.metrics` | `benchmark-metrics` | Per-sample EMF log group. |
-| `datastore.log_group.test_executions` | `benchmark-test-runs` | Test-execution document log group. The pre-3.x key `datastore.log_group.test_runs` is still read as a fallback, and the default group name remains `benchmark-test-runs` for back-compat with existing data. |
+| `datastore.log_group.test_executions` | `benchmark-test-executions` | Test-execution document log group. |
 | `datastore.log_group.results` | `benchmark-results` | Aggregated results log group. |
 | `datastore.log_retention_days` | (none — never expires) | CloudWatch Logs retention. Must be one of CW's accepted values (1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653). |
 | `datastore.profile` | (none) | Named AWS profile (`~/.aws/credentials` or `~/.aws/config`). |
@@ -87,8 +87,7 @@ Minimum policy for write-only operation:
       "logs:CreateLogGroup",
       "logs:CreateLogStream",
       "logs:PutLogEvents",
-      "logs:PutRetentionPolicy",
-      "logs:DescribeLogGroups"
+      "logs:PutRetentionPolicy"
     ],
     "Resource": "arn:aws:logs:*:*:log-group:benchmark-*"
   }, {
@@ -99,9 +98,9 @@ Minimum policy for write-only operation:
 }
 ```
 
-Add these permissions if the same role also runs `osbenchmark compare`,
-`osbenchmark list test-executions` (the deprecated `osbenchmark list test-runs`
-still works), or `osbenchmark aggregate`:
+OSB reads the samples back to calculate the results summary, and for `compare`,
+`list test-executions` and `aggregate`. This needs the following permissions;
+without them, the summary is blank:
 
 ```json
 {
@@ -109,10 +108,7 @@ still works), or `osbenchmark aggregate`:
   "Action": [
     "logs:StartQuery",
     "logs:GetQueryResults",
-    "logs:StopQuery",
-    "cloudwatch:GetMetricData",
-    "cloudwatch:GetMetricStatistics",
-    "cloudwatch:ListMetrics"
+    "logs:StopQuery"
   ],
   "Resource": "*"
 }
@@ -126,11 +122,9 @@ CloudWatch Logs) and one or more auto-extracted CloudWatch metrics. The
 metric name is pivoted to a top-level JSON key; dimensions are
 deliberately kept small (`Workload`, `Task`, `OperationType`,
 `SampleType`) to keep CloudWatch's custom-metric count — and your bill —
-bounded. Run-identity fields (`TestRunId`, `NodeName`, user tags) are
+bounded. Run-identity fields (`TestExecutionId`, `NodeName`, user tags) are
 emitted as plain top-level log fields so they're queryable via Logs
-Insights but do not multiply the custom-metric count. (The read/query
-path also accepts the newer `TestExecutionId` field name, so historical
-and future events both resolve.)
+Insights but do not multiply the custom-metric count.
 
 **Telemetry payloads** (NodeStats, ShardStats, etc.) take a slightly
 different path: each device emits a flattened dict with many numeric
@@ -142,7 +136,7 @@ so each directive stays under EMF's 100-metric-per-directive cap.
 (no EMF metric extraction) to dedicated log groups, mirroring the way
 the OpenSearch backend writes whole documents to dedicated indices.
 
-**Reads** (the `osbenchmark compare`, `aggregate`, `list test-executions`
+**Reads** (the `opensearch-benchmark compare`, `aggregate`, `list test-executions`
 paths) are backed by CloudWatch Logs Insights queries. Note that
 Insights queries take a few seconds even for small result sets — slower
 than the OpenSearch backend's sub-second aggregations.
@@ -168,10 +162,10 @@ backend).
 ## Limitations vs. the OpenSearch backend
 
 - **Read latency:** Logs Insights queries are seconds, not sub-second.
-  `osbenchmark compare` feels slower.
-- **Per-run dashboard filtering:** with `TestRunId` kept out of CW
+  `opensearch-benchmark compare` feels slower.
+- **Per-run dashboard filtering:** with `TestExecutionId` kept out of CW
   Metrics dimensions to control cardinality, console charts filter by
-  time window rather than by `TestRunId` directly. Use Logs Insights
+  time window rather than by `TestExecutionId` directly. Use Logs Insights
   for per-run drill-down.
 - **EMF unit fidelity:** the CloudWatch Unit enum stops at
   `Microseconds`. Nanosecond and other unmapped units appear as

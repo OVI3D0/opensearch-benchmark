@@ -74,7 +74,7 @@ class CloudWatchTestExecutionStore(TestExecutionStore):
     _STREAM_NAME = "test-executions"
 
     # Insights query covers up to this far in the past for `list()`. The
-    # CloudWatch Logs metrics retention default (commit #3 config) is
+    # CloudWatch Logs metrics retention default is
     # 30 days, so a 90-day window happily covers everything that still
     # exists while keeping the query cheap.
     _LIST_WINDOW_DAYS = 90
@@ -174,8 +174,7 @@ class CloudWatchTestExecutionStore(TestExecutionStore):
             safe_id = _escape(test_execution_id)
             query = (
                 f'fields @message\n'
-                # back-compat: match docs written with either 3.x test-execution-id or pre-3.x test-run-id.
-                f'| filter `test-run-id` = "{safe_id}" or `test-execution-id` = "{safe_id}"\n'
+                f'| filter `test-execution-id` = "{safe_id}"\n'
                 f'| limit 1'
             )
             rows = insights.run_query(
