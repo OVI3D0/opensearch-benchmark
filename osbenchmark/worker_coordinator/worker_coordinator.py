@@ -2393,12 +2393,26 @@ class ThroughputCalculator:
         return throughput
 
 
-class AsyncIoAdapter:
-    NO_AWAIT_OPERATION_TYPES = {
-        workload.OperationType.Search.to_hyphenated_string(),
-        workload.OperationType.VectorSearch.to_hyphenated_string()
-    }
+NO_AWAIT_OPERATION_TYPES = [workload.OperationType.Search.to_hyphenated_string(), workload.OperationType.VectorSearch.to_hyphenated_string()]
 
+
+def check_no_await(test_procedure):
+    """
+    :param test_procedure: The test procedure about to run with --no-await.
+    :raises SystemSetupError: If it has tasks that cannot run without awaiting responses. Without a target throughput, nothing
+                              would limit the number of requests in flight.
+    """
+    unsupported = [f"[{task.name}] ({task.operation.type})"
+                   for step in test_procedure.schedule
+                   for task in step
+                   if task.operation.type not in NO_AWAIT_OPERATION_TYPES or task.target_throughput is None]
+    if unsupported:
+        raise exceptions.SystemSetupError(
+            f"--no-await only supports {' and '.join(NO_AWAIT_OPERATION_TYPES)} tasks with a target-throughput. Test procedure "
+            f"[{test_procedure.name}] also has: {', '.join(unsupported)}. Select tasks with --include-tasks or --exclude-tasks.")
+
+
+class AsyncIoAdapter:
     def __init__(self, cfg, workload, task_allocations, sampler, profile_sampler, cancel, complete, abort_on_error,
                  shared_states=None, feedback_actor=None, error_queue=None, queue_lock=None):
         self.cfg = cfg
@@ -2418,19 +2432,6 @@ class AsyncIoAdapter:
         self.feedback_actor = feedback_actor
         self.error_queue = error_queue
         self.queue_lock = queue_lock
-
-    def executor_class_for(self, task):
-        if not self.no_await:
-            return AsyncExecutor
-
-        operation_type = task.operation.type
-        if isinstance(operation_type, workload.OperationType):
-            operation_type = operation_type.to_hyphenated_string()
-        if operation_type not in self.NO_AWAIT_OPERATION_TYPES:
-            raise exceptions.SystemSetupError(
-                f"--no-await only supports search and vector-search operations but task [{task}] uses [{operation_type}]."
-            )
-        return AsyncNoAwaitExecutor
 
     def __call__(self, *args, **kwargs):
         # only possible in Python 3.7+ (has introduced get_running_loop)
@@ -2479,10 +2480,8 @@ class AsyncIoAdapter:
             #
             # Now we need to ensure that we start partitioning parameters correctly in both cases. And that means we
             # need to start from (client) index 0 in both cases instead of 0 for indexA and 4 for indexB.
-
             schedule = schedule_for(task_allocation, params_per_task[task])
-            executor_class = self.executor_class_for(task)
-            async_executor = executor_class(
+            async_executor = (AsyncNoAwaitExecutor if self.no_await else AsyncExecutor)(
                 client_id, task, schedule, clients, self.sampler, self.profile_sampler, self.cancel, self.complete,
                 task.error_behavior(self.abort_on_error), self.cfg, self.shared_states, self.feedback_actor, self.error_queue, self.queue_lock)
             final_executor = AsyncProfiler(async_executor) if self.profiling_enabled else async_executor
@@ -2817,6 +2816,7 @@ class AsyncExecutor:
                 self.complete.set()
             await self._cleanup()
 
+
 class AsyncNoAwaitExecutor(AsyncExecutor):
     def __init__(self, client_id, task, schedule, opensearch, sampler, profile_sampler, cancel, complete, on_error,
                  config=None, shared_states=None, feedback_actor=None, error_queue=None, queue_lock=None):
@@ -2828,18 +2828,14 @@ class AsyncNoAwaitExecutor(AsyncExecutor):
             client_id, task, schedule, opensearch, sampler, profile_sampler, cancel, complete, on_error,
             config, shared_states, feedback_actor, error_queue, queue_lock
         )
-        self.is_0 = int(self.client_id) == 0
         self._inflight_tasks = set()
+        self._dispatched = 0
+        self._failed = 0
 
     async def _async_no_await_request(self, params: dict, expected_scheduled_time: float, total_start: float) -> None:
         """Execute a request in fire-and-forget mode - no response handling or metrics collection."""
-        absolute_expected_schedule_time = total_start + expected_scheduled_time
-        throughput_throttled = expected_scheduled_time > 0
-
-        if throughput_throttled:
-            rest = absolute_expected_schedule_time - time.perf_counter()
-            if rest > 0:
-                await asyncio.sleep(rest)
+        # always give control to the event loop, so that requests are sent even if this client is behind its schedule
+        await asyncio.sleep(max(0, total_start + expected_scheduled_time - time.perf_counter()))
 
         processing_start = time.perf_counter()
         self.logger.debug("Client [%s] executing request at processing_start [%s]", self.client_id, processing_start)
@@ -2858,12 +2854,14 @@ class AsyncNoAwaitExecutor(AsyncExecutor):
                     async with runner_instance:
                         await runner_instance(self.opensearch, request_params)
             except Exception:
+                self._failed += 1
                 self.logger.debug(
                     "No-await request failed for client [%s].",
                     self.client_id,
                     exc_info=True
                 )
 
+        self._dispatched += 1
         task = asyncio.create_task(fire_and_forget_runner())
         self._inflight_tasks.add(task)
 
@@ -2923,6 +2921,9 @@ class AsyncNoAwaitExecutor(AsyncExecutor):
                     self.client_id, len(inflight_tasks)
                 )
                 await asyncio.gather(*inflight_tasks, return_exceptions=True)
+            if self._failed:
+                console.warn(f"[{self._failed}] of [{self._dispatched}] requests of client [{self.client_id}] failed in task [{self.task}].",
+                             logger=self.logger)
 
             if self.task_completes_parent:
                 self.logger.info(
@@ -3033,6 +3034,7 @@ async def execute_single(runner, opensearch, params, on_error, redline_enabled=F
         request_context_holder.on_request_end()
         request_context_holder.on_client_request_end()
     return total_ops, total_ops_unit, request_meta_data
+
 
 class JoinPoint:
     def __init__(self, id, clients_executing_completing_task=None):
@@ -3221,7 +3223,6 @@ def schedule_for(task_allocation, parameter_source):
     logger = logging.getLogger(__name__)
     task = task_allocation.task
     op = task.operation
-
     sched = scheduler.scheduler_for(task)
 
     client_index = task_allocation.client_index_in_task
@@ -3270,6 +3271,7 @@ def schedule_for(task_allocation, parameter_source):
             logger.info("%s schedule will determine when the schedule for [%s] terminates.", str(loop_control), task.name)
 
     return ScheduleHandle(task_allocation, sched, loop_control, runner_for_op, params_for_op)
+
 
 def requires_time_period_schedule(task, task_runner, params):
     if task.warmup_time_period is not None or task.time_period is not None:

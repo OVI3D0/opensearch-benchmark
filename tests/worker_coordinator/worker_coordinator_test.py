@@ -3212,55 +3212,22 @@ class SampleRoutingAndProgressUpdateTests(TestCase):
             joinpoint_reached.task
         )
 
-class AsyncIoAdapterNoAwaitTests(TestCase):
+
+class CheckNoAwaitTests(TestCase):
     @staticmethod
-    def adapter(no_await):
-        cfg = mock.Mock()
-        values = {
-            ("worker_coordinator", "profiling"): False,
-            ("worker_coordinator", "assertions"): False,
-            ("worker_coordinator", "no_await"): no_await,
-            ("system", "async.debug"): False
-        }
-        cfg.opts.side_effect = lambda section, key, **kwargs: values[(section, key)]
-        return worker_coordinator.AsyncIoAdapter(
-            cfg=cfg,
-            workload=mock.Mock(),
-            task_allocations=[],
-            sampler=mock.Mock(),
-            profile_sampler=mock.Mock(),
-            cancel=threading.Event(),
-            complete=threading.Event(),
-            abort_on_error=False
-        )
+    def check(operation_type, **params):
+        task = workload.Task("task", workload.Operation("op", operation_type.to_hyphenated_string()), params=params)
+        worker_coordinator.check_no_await(workload.TestProcedure("default", schedule=[task]))
 
-    def test_uses_no_await_executor_for_search(self):
-        adapter = self.adapter(no_await=True)
-        task = workload.Task(
-            "search-task",
-            workload.Operation("search-op", workload.OperationType.Search)
-        )
+    def test_accepts_searches_with_target_throughput(self):
+        self.check(workload.OperationType.Search, **{"target-throughput": 10})
+        self.check(workload.OperationType.VectorSearch, **{"target-interval": 1})
 
-        self.assertIs(worker_coordinator.AsyncNoAwaitExecutor, adapter.executor_class_for(task))
-
-    def test_uses_regular_executor_when_no_await_is_disabled(self):
-        adapter = self.adapter(no_await=False)
-        task = workload.Task(
-            "bulk-task",
-            workload.Operation("bulk-op", workload.OperationType.Bulk)
-        )
-
-        self.assertIs(worker_coordinator.AsyncExecutor, adapter.executor_class_for(task))
-
-    def test_rejects_non_search_operation_in_no_await_mode(self):
-        adapter = self.adapter(no_await=True)
-        task = workload.Task(
-            "bulk-task",
-            workload.Operation("bulk-op", workload.OperationType.Bulk)
-        )
-
-        with self.assertRaisesRegex(exceptions.SystemSetupError, "only supports search and vector-search"):
-            adapter.executor_class_for(task)
+    def test_rejects_other_operations_and_unthrottled_searches(self):
+        for operation_type, params in [(workload.OperationType.Bulk, {"target-throughput": 10}), (workload.OperationType.Search, {})]:
+            with self.subTest(operation_type=operation_type), \
+                    self.assertRaisesRegex(exceptions.SystemSetupError, r"only supports .* with a target-throughput.*\[task\]"):
+                self.check(operation_type, **params)
 
 
 class AsyncNoAwaitExecutorTests(TestCase):
@@ -3349,14 +3316,7 @@ class AsyncNoAwaitExecutorTests(TestCase):
         self.assertEqual(self.task, executor.task)
         self.assertEqual(self.schedule_handle, executor.schedule_handle)
         self.assertEqual(self.opensearch, executor.opensearch)
-        self.assertTrue(executor.is_0)
         self.assertEqual(set(), executor._inflight_tasks)  # pylint: disable=protected-access
-
-    def test_client_id_not_zero(self):
-        executor = self.executor(client_id=1)
-
-        self.assertEqual(1, executor.client_id)
-        self.assertFalse(executor.is_0)
 
     @run_async
     async def test_request_returns_before_response_and_tracks_task(self):
@@ -3397,7 +3357,7 @@ class AsyncNoAwaitExecutorTests(TestCase):
         await self.drain(executor)
 
     @run_async
-    async def test_request_does_not_sleep_when_schedule_is_late(self):
+    async def test_late_request_still_yields_to_the_event_loop(self):
         executor = self.executor()
         executor.runner = self.ImmediateRunner()
 
@@ -3407,8 +3367,24 @@ class AsyncNoAwaitExecutorTests(TestCase):
         ), mock.patch("asyncio.sleep", new=mock.AsyncMock()) as sleep:
             await executor._async_no_await_request({}, 1.0, 0.0)  # pylint: disable=protected-access
 
-        sleep.assert_not_awaited()
+        sleep.assert_awaited_once_with(0)
         await self.drain(executor)
+
+    @run_async
+    @mock.patch("osbenchmark.worker_coordinator.worker_coordinator.console.warn")
+    async def test_reports_failed_requests(self, warn):
+        class FailingRunner(self.ImmediateRunner):
+            async def __call__(self, opensearch, params):
+                raise ConnectionError()
+
+        async def schedule():
+            for _ in range(2):
+                yield 0, metrics.SampleType.Normal, None, FailingRunner(), {}
+
+        self.schedule_handle.return_value = schedule()
+        await self.executor()()
+
+        self.assertIn("[2] of [2] requests of client [0] failed", warn.call_args[0][0])
 
     @run_async
     async def test_call_drains_inflight_requests_before_returning(self):
