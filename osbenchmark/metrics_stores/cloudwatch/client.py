@@ -83,9 +83,7 @@ class CloudWatchClientFactory:
         try:
             session = boto3.session.Session(**session_kwargs)
         except botocore.exceptions.ProfileNotFound as e:
-            raise exceptions.ConfigError(
-                f"AWS profile {self._config.profile!r} not found in ~/.aws/config "
-                f"or ~/.aws/credentials.") from e
+            raise exceptions.ConfigError(f"CloudWatch datastore: {e}. Check [reporting] datastore.profile and AWS_PROFILE.") from e
 
         if self._config.role_arn:
             session = self._assume_role(session, self._config.role_arn)
