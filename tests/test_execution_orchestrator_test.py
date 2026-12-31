@@ -24,11 +24,13 @@
 
 import os
 import re
+import signal
 import unittest.mock as mock
 
 import pytest
 
 from osbenchmark import config, exceptions, test_execution_orchestrator, workload
+from osbenchmark.actor import BenchmarkCancelled
 
 
 @pytest.fixture
@@ -174,3 +176,17 @@ def test_aborts_if_a_child_actor_exits_prematurely(address, cancelled, message):
     actor.receiveMsg_ChildActorExited(mock.Mock(childAddress=address), sender=None)
 
     assert [call[0][1].message for call in actor.send.call_args_list] == ([message] if message else [])
+
+
+@pytest.mark.parametrize("ask_results", [[KeyboardInterrupt(), None], [BenchmarkCancelled()]])
+@mock.patch("osbenchmark.test_execution_orchestrator.signal.signal")
+@mock.patch("osbenchmark.test_execution_orchestrator.actor.bootstrap_actor_system")
+def test_cancelled_benchmark_is_not_successful(bootstrap_actor_system, set_signal_handler, ask_results):
+    actor_system = bootstrap_actor_system.return_value
+    actor_system.ask.side_effect = ask_results
+
+    with pytest.raises(exceptions.BenchmarkError, match="The benchmark was cancelled"):
+        test_execution_orchestrator.run_test(config.Config())
+
+    set_signal_handler.assert_called_once_with(signal.SIGTERM, signal.default_int_handler)
+    actor_system.tell.assert_called_once()
