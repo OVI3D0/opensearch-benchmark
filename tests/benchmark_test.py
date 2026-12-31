@@ -123,3 +123,9 @@ class TestDeprecationWarnings:
     def test_primary_names_do_not_warn(self, console, argv):
         assert benchmark.handle_deprecated_options(["opensearch-benchmark", *argv]) == []
         console.warn.assert_not_called()
+
+
+@pytest.mark.parametrize("flags, no_await", [([], False), (["--no-await"], True)])
+def test_no_await_flag(parse, flags, no_await):
+    _, args = parse("execute-test", *flags)
+    assert args.no_await is no_await
