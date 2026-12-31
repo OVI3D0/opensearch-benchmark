@@ -157,3 +157,20 @@ def test_setup_checks_no_await_before_running(_, load_workload, create_test_exec
         test_execution_orchestrator.BenchmarkCoordinator(cfg).setup()
 
     create_test_execution.assert_not_called()
+
+
+@pytest.mark.parametrize("address, cancelled, message", [
+    ("coordinator", False, "Worker coordinator has exited prematurely."),
+    ("builder", False, "Builder has exited prematurely."),
+    ("coordinator", True, None),
+    ("other", False, None),
+])
+def test_aborts_if_a_child_actor_exits_prematurely(address, cancelled, message):
+    actor = test_execution_orchestrator.BenchmarkActor()
+    actor.send = mock.Mock()
+    actor.builder, actor.main_worker_coordinator = "builder", "coordinator"
+    actor.coordinator = mock.Mock(cancelled=cancelled, error=False)
+
+    actor.receiveMsg_ChildActorExited(mock.Mock(childAddress=address), sender=None)
+
+    assert [call[0][1].message for call in actor.send.call_args_list] == ([message] if message else [])
