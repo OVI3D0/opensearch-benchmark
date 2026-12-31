@@ -134,8 +134,8 @@ def fake_logs_client():
 @pytest.fixture(autouse=True)
 def disable_sleeps(monkeypatch):
     """Don't actually sleep in retry / poll loops during tests."""
-    monkeypatch.setattr(log_streams_mod, "_safe_sleep", lambda s: None)
-    monkeypatch.setattr(insights_mod, "_safe_sleep", lambda s: None)
+    monkeypatch.setattr(log_streams_mod, "safe_sleep", lambda s: None)
+    monkeypatch.setattr(insights_mod, "safe_sleep", lambda s: None)
 
 
 @pytest.fixture

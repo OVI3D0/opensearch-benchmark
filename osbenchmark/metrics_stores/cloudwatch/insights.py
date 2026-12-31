@@ -30,7 +30,7 @@ pattern in a single ``run_query`` call that returns a list of plain
 Python dicts (one per result row, keyed by Insights field name).
 
 Insights queries usually complete in 1–5 seconds; the caller blocks for
-the duration. Tests stub ``_safe_sleep`` to avoid actual delays.
+the duration. Tests stub ``safe_sleep`` to avoid actual delays.
 """
 import logging
 import random
@@ -82,7 +82,7 @@ class InsightsQueryError(exceptions.BenchmarkError):
     """A CloudWatch Logs Insights query did not return Complete."""
 
 
-def _safe_sleep(seconds: float) -> None:
+def safe_sleep(seconds: float) -> None:
     """Indirection point so tests can monkeypatch sleeping."""
     _time.sleep(seconds)
 
@@ -158,7 +158,7 @@ def run_query(logs_client, log_group: str, query: str,
             raise InsightsQueryError(
                 f"Insights query {query_id} did not complete within "
                 f"{poll_timeout_seconds}s (last status: {status!r})")
-        _safe_sleep(_POLL_INTERVAL_SECONDS)
+        safe_sleep(_POLL_INTERVAL_SECONDS)
 
 
 def _get_results_with_retry(logs_client, query_id: str) -> Dict[str, Any]:
@@ -177,7 +177,7 @@ def _get_results_with_retry(logs_client, query_id: str) -> Dict[str, Any]:
             if code in _RETRYABLE_THROTTLE_CODES and attempt < _GET_RESULTS_THROTTLE_RETRIES:
                 wait = _BACKOFF_BASE_SECONDS * (2 ** attempt)
                 wait += random.uniform(0, _BACKOFF_BASE_SECONDS)
-                _safe_sleep(wait)
+                safe_sleep(wait)
                 attempt += 1
                 continue
             raise

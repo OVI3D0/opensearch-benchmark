@@ -288,7 +288,7 @@ class CloudWatchMetricsStore(MetricsStore):
         (no read client available). Once the cumulative backoff budget
         reaches ``_REFRESH_MAX_WAIT_SECONDS``, logs a WARNING and returns so
         the run still completes (with a possibly-blank summary) rather than
-        hanging indefinitely. Sleeps via ``insights._safe_sleep`` so the
+        hanging indefinitely. Sleeps via ``insights.safe_sleep`` so the
         wait shares the read path's test-time monkeypatch.
         """
         if self._writer is None:
@@ -343,7 +343,7 @@ class CloudWatchMetricsStore(MetricsStore):
                 _REFRESH_MAX_BACKOFF_SECONDS,
                 _REFRESH_BASE_BACKOFF_SECONDS * (2 ** attempt),
             )
-            insights._safe_sleep(wait)
+            insights.safe_sleep(wait)
             waited += wait
             attempt += 1
 
@@ -691,6 +691,9 @@ class CloudWatchMetricsStore(MetricsStore):
             "avg": insights.to_float(row.get("avg")),
             "sum": insights.to_float(row.get("sum")),
         }
+
+    def get_task_end_time(self, task):
+        return self.get_stats("task_end_time", task)["max"]
 
     def get_percentiles(self, name, task=None, operation_type=None,
                         sample_type=None, percentiles=None):

@@ -30,6 +30,7 @@ three store classes' write flows.
 # pylint: disable=protected-access
 import datetime
 import json
+import logging
 
 import botocore.exceptions
 import pytest
@@ -40,8 +41,10 @@ from osbenchmark.metrics_stores.cloudwatch import emf
 from osbenchmark.metrics_stores.cloudwatch import insights
 from osbenchmark.metrics_stores.cloudwatch.log_streams import (
     LogStreamWriter,
+    _MAX_BATCH_BYTES,
     _MAX_EVENTS_PER_BATCH,
     _MAX_EVENT_BYTES,
+    _PER_EVENT_OVERHEAD_BYTES,
 )
 from osbenchmark.metrics_stores.cloudwatch.metrics_store import (
     CloudWatchMetricsStore,
@@ -469,18 +472,12 @@ class TestLogStreamWriter:
     def test_per_event_cap_is_256kb_not_1mib(self):
         # M3: CloudWatch's per-event max is 256 KB, not the 1 MiB batch cap.
         # An event in the 256 KB..1 MiB range must be treated as oversized.
-        from osbenchmark.metrics_stores.cloudwatch.log_streams import (
-            _MAX_BATCH_BYTES as batch_cap,
-            _PER_EVENT_OVERHEAD_BYTES as overhead,
-        )
-        assert _MAX_EVENT_BYTES == 262_144 - overhead
-        assert batch_cap == 1_048_576
-        assert _MAX_EVENT_BYTES < batch_cap
+        assert _MAX_EVENT_BYTES == 262_144 - _PER_EVENT_OVERHEAD_BYTES
+        assert _MAX_BATCH_BYTES == 1_048_576
 
     def test_dropped_event_count_reconciled_in_log(self, fake_logs_client, caplog):
         # L2: the reconciled ship count must surface dropped events so
         # "shipped N" never silently overstates delivery.
-        import logging
         w = LogStreamWriter(fake_logs_client, "g", "s")
         huge = "x" * (_MAX_EVENT_BYTES + 1)
         events = [
@@ -656,12 +653,12 @@ class TestCloudWatchMetricsStoreWrite:
 
         slept = []
         store._probe_insights = deny
-        original_sleep = insights._safe_sleep
-        insights._safe_sleep = lambda s: slept.append(s)
+        original_sleep = insights.safe_sleep
+        insights.safe_sleep = slept.append
         try:
             store._wait_for_ingest()
         finally:
-            insights._safe_sleep = original_sleep
+            insights.safe_sleep = original_sleep
         assert len(probes) == 1
         assert slept == []
 
@@ -681,12 +678,12 @@ class TestCloudWatchMetricsStoreWrite:
 
         slept = []
         store._probe_insights = flaky
-        original_sleep = insights._safe_sleep
-        insights._safe_sleep = lambda s: slept.append(s)
+        original_sleep = insights.safe_sleep
+        insights.safe_sleep = slept.append
         try:
             store._wait_for_ingest()
         finally:
-            insights._safe_sleep = original_sleep
+            insights.safe_sleep = original_sleep
         assert len(calls) == 2
         assert len(slept) == 1
 

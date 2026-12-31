@@ -87,7 +87,7 @@ _TRANSIENT_AUTH_CODES = frozenset({
 })
 
 
-def _safe_sleep(seconds: float) -> None:
+def safe_sleep(seconds: float) -> None:
     """Indirection point so tests can monkeypatch sleeping."""
     _time.sleep(seconds)
 
@@ -282,4 +282,4 @@ class LogStreamWriter:
         )
         # Jitter prevents synchronised retries from N workers thundering at once.
         wait += random.uniform(0, _BASE_BACKOFF_SECONDS)
-        _safe_sleep(wait)
+        safe_sleep(wait)

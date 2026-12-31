@@ -206,7 +206,7 @@ def open_store(fake_logs_client, cw_config):
     return _open
 
 
-class TestMetricsStoreReads:
+class TestMetricsStoreReads:  # pylint: disable=too-many-public-methods
     def test_get_stats_happy_path(self, fake_logs_client, open_store):
         fake_logs_client.queue_query_results(make_insights_rows([
             {"min": "1.0", "max": "10.0", "avg": "5.5",
@@ -226,6 +226,12 @@ class TestMetricsStoreReads:
         stats = store.get_stats("x")
         assert stats == {"count": 0, "min": None, "max": None,
                          "avg": None, "sum": None}
+
+    @pytest.mark.parametrize("rows, expected", [([{"max": "1800.5", "count": "3"}], 1800.5), ([], None)])
+    def test_get_task_end_time(self, fake_logs_client, open_store, rows, expected):
+        fake_logs_client.queue_query_results(make_insights_rows(rows))
+        assert open_store().get_task_end_time("bulk") == expected
+        assert "task_end_time" in fake_logs_client.start_query_calls[-1]["queryString"]
 
     def test_get_percentiles_uses_max_for_p100(self, fake_logs_client, open_store):
         fake_logs_client.queue_query_results(make_insights_rows([
