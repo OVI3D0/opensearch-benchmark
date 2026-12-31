@@ -1675,7 +1675,7 @@ class FileTestExecutionStore(TestExecutionStore):
 
         if custom_output_path:
             dest = os.path.expanduser(custom_output_path)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            io.ensure_dir(os.path.dirname(dest))
             with open(dest, 'w', encoding='utf-8') as f:
                 f.write(html_content)
             console.info(f"HTML report saved to: {dest}")
