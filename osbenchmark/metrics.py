@@ -1676,7 +1676,6 @@ class FileTestExecutionStore(TestExecutionStore):
         if custom_output_path:
             dest = os.path.expanduser(custom_output_path)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            print("[DEBUG]: ", dest)
             with open(dest, 'w', encoding='utf-8') as f:
                 f.write(html_content)
             console.info(f"HTML report saved to: {dest}")
@@ -1690,7 +1689,6 @@ class FileTestExecutionStore(TestExecutionStore):
             # canonical test-executions/<id>/ directory may not exist yet.
             io.ensure_dir(test_execution_path)
             report_file = os.path.join(test_execution_path, "test_execution_report.html")
-            print("[DEBUG]: ", report_file)
             with open(report_file, mode="w", encoding="utf-8") as f:
                 f.write(html_content)
             if open_browser:
